@@ -1,0 +1,26 @@
+name: Stacked Flats Monitor
+
+on:
+  schedule:
+    # Every Monday at 8:00 AM Pacific (15:00 UTC, PDT/summer)
+    - cron: '0 15 * * 1'
+  workflow_dispatch:  # allow manual trigger from GitHub UI
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run stacked flats scan and notify
+        env:
+          PUSHOVER_USER:  ${{ secrets.PUSHOVER_USER }}
+          PUSHOVER_TOKEN: ${{ secrets.PUSHOVER_TOKEN }}
+        run: python3 notify.py
