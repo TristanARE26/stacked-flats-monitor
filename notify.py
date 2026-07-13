@@ -38,13 +38,18 @@ def parse_results(output: str) -> list[str]:
     lines = output.splitlines()
     projects = []
     in_results = False
+    past_header = False
     for line in lines:
         if "=== STACKED FLATS" in line:
             in_results = True
             continue
         if in_results and line.startswith("==="):
             break
-        if in_results and line.strip() and not line.startswith("-") and not line.startswith(" "):
+        if in_results and not past_header:
+            if line.startswith("-"):  # separator line marks end of header
+                past_header = True
+            continue
+        if in_results and past_header and line.strip() and not line.startswith(" "):
             projects.append(line.strip())
     return projects
 
