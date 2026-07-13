@@ -217,8 +217,6 @@ def main():
                         help="Lookback window in days (default: 30)")
     parser.add_argument("--min-units", type=int, default=3,
                         help="Minimum unit count to include (default: 3)")
-    parser.add_argument("--max-units", type=int, default=8,
-                        help="Maximum unit count to include (default: 8)")
     parser.add_argument("--skip-zone-check", action="store_true",
                         help="Skip GIS zone verification (faster, may include non-NR zones)")
     args = parser.parse_args()
@@ -268,14 +266,14 @@ def main():
 
         if count is None:
             unit_unknown.append(p)
-            candidates.append(p)  # include unknowns — may be NR scale
-        elif args.min_units <= count <= args.max_units:
+            candidates.append(p)
+        elif count >= args.min_units:
             candidates.append(p)
         else:
             unit_filtered.append(p)
 
     if unit_filtered:
-        print(f"  → {len(unit_filtered)} excluded (outside {args.min_units}–{args.max_units} unit range)")
+        print(f"  → {len(unit_filtered)} excluded (<{args.min_units} units)")
     if unit_unknown:
         print(f"  → {len(unit_unknown)} with unknown unit count (included, verify manually)")
 
