@@ -136,27 +136,33 @@ def fetch_permits(days: int) -> list[dict]:
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime(
         "%Y-%m-%dT00:00:00"
     )
-    params = urllib.parse.urlencode({
-        "$where": (
-            f"permittypedesc='New'"
-            f" AND applieddate>='{cutoff}'"
-            f" AND (statuscurrent='Application Completed'"
-            f"  OR statuscurrent='Reviews In Process'"
-            f"  OR statuscurrent='Corrections Required'"
-            f"  OR statuscurrent='Pending'"
-            f"  OR statuscurrent='Active')"
-        ),
-        "$select": (
-            "permitnum,originaladdress1,zoning,description,"
-            "housingunitsadded,statuscurrent,applieddate,permitclass,link"
-        ),
-        "$order": "applieddate DESC",
-        "$limit": 1000,
-    })
-    url = f"{BASE_URL}?{params}"
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode())
+    base_where = (
+        f"permittypedesc='New'"
+        f" AND applieddate>='{cutoff}'"
+        f" AND (statuscurrent='Application Completed'"
+        f"  OR statuscurrent='Reviews In Process'"
+        f"  OR statuscurrent='Corrections Required'"
+        f"  OR statuscurrent='Pending'"
+        f"  OR statuscurrent='Active')"
+    )
+    select = (
+        "permitnum,originaladdress1,zoning,description,"
+        "housingunitsadded,statuscurrent,applieddate,permitclass,link"
+    )
+
+    seen = {}
+    for extra in ["", " AND (description like '%apartment%' OR description like '%apartments%')"]:
+        params = urllib.parse.urlencode({
+            "$where": base_where + extra,
+            "$select": select,
+            "$order": "applieddate DESC",
+            "$limit": 1000,
+        })
+        req = urllib.request.Request(f"{BASE_URL}?{params}", headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            for p in json.loads(resp.read().decode()):
+                seen[p.get("permitnum", "")] = p
+    return list(seen.values())
 
 
 def fmt_date(iso: str) -> str:
@@ -164,7 +170,7 @@ def fmt_date(iso: str) -> str:
 
 
 def print_table(permits: list[dict]) -> None:
-    COL = {"address": 32, "zone": 10, "units": 5, "permit": 14, "applied": 10, "status": 26}
+    COL = {"address": 32, "zone": 10, "units": 5, "permit": 14, "applied": 10, "status": 26, "kw": 10}
 
     header = (
         f"{'Address':<{COL['address']}}"
@@ -172,8 +178,8 @@ def print_table(permits: list[dict]) -> None:
         f"  {'Units':<{COL['units']}}"
         f"  {'Permit #':<{COL['permit']}}"
         f"  {'Applied':<{COL['applied']}}"
+        f"  {'Keyword':<{COL['kw']}}"
         f"  {'Status':<{COL['status']}}"
-        f"  Signals / Description"
     )
     separator = "-" * min(len(header), 140)
     print(header)
@@ -190,8 +196,7 @@ def print_table(permits: list[dict]) -> None:
             permit_num = (all_permits[0] or "—")[:COL["permit"]]
         applied = fmt_date(p.get("applieddate", ""))
         status = (p.get("statuscurrent") or "—")[:COL["status"]]
-        extra_signals = p.get("_extra_signals", [])
-        sig_str = ", ".join(extra_signals) if extra_signals else ""
+        kw = (p.get("_keyword") or "")[:COL["kw"]]
         description = (p.get("description") or "")[:90]
 
         print(
@@ -200,8 +205,8 @@ def print_table(permits: list[dict]) -> None:
             f"  {units:<{COL['units']}}"
             f"  {permit_num:<{COL['permit']}}"
             f"  {applied:<{COL['applied']}}"
+            f"  {kw:<{COL['kw']}}"
             f"  {status:<{COL['status']}}"
-            f"  {sig_str}"
         )
         if description:
             indent = " " * (COL["address"] + 2)
@@ -222,7 +227,7 @@ def main():
     args = parser.parse_args()
 
     print(f"\nSearching Seattle new construction permits filed in the last {args.days} days...")
-    print(f"Primary filter: description contains 'stacked dwelling'\n")
+    print(f"Primary filter: 'stacked dwelling' OR 'apartment/apartments' in description\n")
 
     try:
         raw = fetch_permits(args.days)
@@ -230,11 +235,21 @@ def main():
         print(f"Error fetching permits: {e}", file=sys.stderr)
         sys.exit(1)
 
-    print(f"API returned {len(raw)} new construction permits in review.\n")
+    print(f"API returned {len(raw)} unique new construction permits in review.\n")
 
-    # Step 1: Filter for "stacked dwelling" in description
-    stacked = [p for p in raw if "stacked dwelling" in (p.get("description") or "").lower()]
-    print(f"  → {len(stacked)} contain 'stacked dwelling' in description")
+    # Step 1: Filter for stacked dwelling OR apartment keywords
+    def keyword_match(p):
+        desc = (p.get("description") or "").lower()
+        if "stacked dwelling" in desc:
+            return "stacked dwelling"
+        if "apartment" in desc:
+            return "apartment"
+        return None
+
+    stacked = [p for p in raw if keyword_match(p)]
+    for p in stacked:
+        p["_keyword"] = keyword_match(p)
+    print(f"  → {len(stacked)} match 'stacked dwelling' or 'apartment/apartments'")
 
     # Step 2: Exclude townhouse/rowhouse/cottage
     excluded = []
